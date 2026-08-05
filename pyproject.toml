@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-compare-viewer"
+version = "0.1.0"
+description = "A local, frame-aware viewer for comparing image sequences and videos."
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "VideoCompareViewer contributors"}]
+dependencies = ["Pillow>=9"]
+
+[project.optional-dependencies]
+opencv = ["opencv-python-headless>=4.8"]
+
+[project.scripts]
+vcv = "video_compare_viewer.cli:main"
+
+[tool.setuptools.package-data]
+video_compare_viewer = ["viewer.html"]

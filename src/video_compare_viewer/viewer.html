@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SR compare — studio viewer</title>
+<style>
+  :root{--bg:#0f0f10;--panel:#1c1c1e;--fg:#ddd;--accent:#4ea1ff;--border:#333;--dim:#8a8a8a}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);
+            font:13px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  body{display:flex;flex-direction:column}
+  header{padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--border);
+         display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+  label{display:flex;gap:5px;align-items:center;white-space:nowrap}
+  select,input[type=number]{background:#2a2a2d;color:var(--fg);border:1px solid var(--border);
+         border-radius:4px;padding:3px 6px;font:inherit}
+  input[type=number]{width:66px}
+  button{background:#2a2a2d;color:var(--fg);border:1px solid var(--border);border-radius:4px;
+         padding:3px 10px;cursor:pointer;font:inherit}
+  button:hover{border-color:var(--accent)}
+  button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+  .grp{display:flex;gap:8px;align-items:center;padding-right:14px;border-right:1px solid var(--border);flex-wrap:wrap}
+  .grp:last-child{border-right:none}
+  #panes{flex:1;display:grid;gap:2px;background:#000;min-height:0}
+  .pane{position:relative;overflow:hidden;background:#000;min-width:0;min-height:0}
+  .pane canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  .tag{position:absolute;top:6px;left:6px;background:rgba(0,0,0,.72);padding:2px 8px;
+       border-radius:4px;font-size:12px;pointer-events:none;z-index:2;color:#fff}
+  .tag em{color:#9fc7ff;font-style:normal;font-size:11px}
+  .tagB{left:auto;right:6px}
+  footer{background:var(--panel);border-top:1px solid var(--border);padding:6px 12px;
+         display:flex;gap:12px;align-items:center}
+  #slider{flex:1}
+  #hud{min-width:240px;text-align:right;color:var(--dim);font-variant-numeric:tabular-nums}
+  #help{padding:3px 12px 6px;background:var(--panel);color:var(--dim);font-size:11.5px}
+  kbd{background:#2a2a2d;border:1px solid #444;border-radius:3px;padding:0 4px;font-size:11px}
+  #alignBar{display:none;padding:5px 12px;background:#191a1d;border-bottom:1px solid var(--border);
+            gap:12px;align-items:center;flex-wrap:wrap}
+  #alignBar.on{display:flex}
+  #boot{padding:40px;color:var(--dim);font-size:14px;line-height:1.7}
+  code{background:#232326;padding:1px 5px;border-radius:3px;color:#cfe4ff}
+  .warn{color:#ffb347}
+</style>
+</head>
+<body>
+
+<div id="boot">loading <code>manifest.json</code>…</div>
+
+<header style="display:none">
+  <div class="grp">
+    <label>Clip <select id="clipSel"></select></label>
+  </div>
+  <div class="grp">
+    <button id="mGrid" class="active">Grid</button>
+    <button id="mWipe">Wipe A/B</button>
+    <button id="mFlick">Flicker A/B</button>
+    <button id="mDiff">Diff A/B</button>
+  </div>
+  <div class="grp" id="gridGrp"></div>
+  <div class="grp" id="abGrp" style="display:none">
+    <label>A <select id="selA"></select></label>
+    <label>B <select id="selB"></select></label>
+    <label id="gainLb" style="display:none">gain <input type="number" id="diffGain" value="8" min="1" max="64"></label>
+  </div>
+  <div class="grp">
+    <label><input type="checkbox" id="ckNearest" checked> nearest px</label>
+    <button id="btnFit">Fit</button>
+    <button id="btn100">1:1</button>
+    <button id="btn200">2:1</button>
+    <button id="btnAlign">Align…</button>
+  </div>
+</header>
+
+<div id="alignBar">
+  <label>layer <select id="alLayer"></select></label>
+  <label>X <input type="number" id="alX" step="4"></label>
+  <label>Y <input type="number" id="alY" step="4"></label>
+  <label>W <input type="number" id="alW" step="4"></label>
+  <label>H <input type="number" id="alH" step="4"></label>
+  <label>frame offset <input type="number" id="alF" step="1"></label>
+  <button id="alReset">Reset</button>
+  <button id="alCopy">Copy JSON</button>
+  <span class="warn" id="alNote"></span>
+</div>
+
+<div id="panes" style="display:none"></div>
+
+<footer style="display:none">
+  <button id="btnPlay">&#9654;</button>
+  <label>fps <input type="number" id="playFps" value="8" min="1" max="60"></label>
+  <input type="range" id="slider" min="0" max="0" value="0" step="1">
+  <div id="hud"></div>
+</footer>
+
+<div id="help" style="display:none">
+  <kbd>&larr;</kbd><kbd>&rarr;</kbd> step frame (<kbd>shift</kbd> &times;10) &nbsp;&bull;&nbsp;
+  <kbd>space</kbd> play/pause — flicker mode swaps A/B &nbsp;&bull;&nbsp;
+  number keys pick flicker layer &nbsp;&bull;&nbsp; scroll = zoom, drag = pan (synced) &nbsp;&bull;&nbsp;
+  <kbd>f</kbd> fit &nbsp;<kbd>g</kbd> 1:1 &nbsp;<kbd>n</kbd> nearest &nbsp;<kbd>x</kbd> diff &nbsp;&bull;&nbsp;
+  Diff shows |A&minus;B|&times;gain: flat black = identical; structure = where B departs from A.
+  <span id="clipNote" class="warn"></span>
+</div>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let M=null, clip=null, L=[];          // manifest, current clip name, layers
+const S={mode:'grid',frame:0,scale:null,cx:0,cy:0,nearest:true,wipe:.5,
+         on:{},A:0,B:1,flick:0,playing:false};
+const ADJ={};                          // per clip|layer -> {x,y,w,h,f}
+const DIFF={a:null,b:null};            // offscreen canvases for diff mode
+
+/* ---------------- boot ---------------- */
+fetch('manifest.json?_='+Date.now())
+  .then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json()})
+  .then(m=>{M=m;start()})
+  .catch(e=>{
+    $('boot').innerHTML='<b>Could not load manifest.json</b> ('+e.message+
+      ')<br><br>Generate it next to this file:<br><br>'+
+      '<code>vcv scan /path/to/comparisons</code><br><br>'+
+      'then serve with <code>vcv serve /path/to/comparisons --port 8000</code>'+
+      ' and open <code>viewer.html</code> through the studio port viewer.';
+  });
+
+function start(){
+  const names=Object.keys(M.clips);
+  if(!names.length){$('boot').textContent='manifest.json has no clips.';return;}
+  $('boot').style.display='none';
+  document.querySelector('header').style.display='flex';
+  $('panes').style.display='grid';
+  document.querySelector('footer').style.display='flex';
+  $('help').style.display='block';
+  const cs=$('clipSel'); cs.innerHTML='';
+  names.forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;cs.appendChild(o)});
+  setClip(names[0]);
+}
+function key(i){return clip+'|'+i;}
+function adj(i){
+  const k=key(i);
+  if(!ADJ[k]){
+    const d=L[i].dest||{x:0,y:0,w:ref().w,h:ref().h};
+    let saved=null;
+    try{saved=JSON.parse(localStorage.getItem('srcmp:'+k)||'null')}catch(e){}
+    ADJ[k]=saved||{x:d.x,y:d.y,w:d.w,h:d.h,f:0};
+  }
+  return ADJ[k];
+}
+function ref(){return M.clips[clip].reference;}
+function nframes(){return M.clips[clip].frame_count||M.clips[clip].frames||1;}
+
+function setClip(c){
+  clip=c; L=M.clips[c].layers; S.scale=null;
+  S.on={}; L.forEach((_,i)=>S.on[i]=i<4);
+  S.A=0; S.B=Math.min(1,L.length-1); S.flick=S.A;
+  $('slider').max=Math.max(0,nframes()-1);
+  S.frame=Math.min(S.frame,nframes()-1);
+  $('slider').value=S.frame;
+  // layer checkboxes
+  const g=$('gridGrp'); g.innerHTML='';
+  L.forEach((l,i)=>{
+    const lb=document.createElement('label');
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.checked=S.on[i];
+    cb.onchange=()=>{S.on[i]=cb.checked;build()};
+    lb.appendChild(cb); lb.appendChild(document.createTextNode(' '+l.label));
+    g.appendChild(lb);
+  });
+  [['selA','A'],['selB','B']].forEach(([id,which])=>{
+    const s=$(id); s.innerHTML='';
+    L.forEach((l,i)=>{const o=document.createElement('option');o.value=i;o.textContent=l.label;s.appendChild(o)});
+    s.value=S[which];
+    s.onchange=e=>{S[which]=+e.target.value; if(which==='A'&&S.mode==='flick')S.flick=S.A; build()};
+  });
+  const al=$('alLayer'); al.innerHTML='';
+  L.forEach((l,i)=>{const o=document.createElement('option');o.value=i;o.textContent=l.label;al.appendChild(o)});
+  al.value=Math.min(1,L.length-1); loadAlign();
+  const odd=L.filter(l=>l.fit==='crop'||(l.fit_corr!==undefined&&l.fit_corr<0.8));
+  $('clipNote').textContent = odd.length
+    ? '  •  check alignment on: '+odd.map(l=>l.label+(l.fit_corr!==undefined?' ('+l.fit_corr+')':'')).join(', ')
+    : '';
+  build();
+}
+
+/* ---------------- media ---------------- */
+const imgs=new Map(), vids=new Map();
+function img(p){
+  let e=imgs.get(p);
+  if(!e){const i=new Image();e={i,ok:false,bad:false};
+    i.onload=()=>{e.ok=true;redraw()};i.onerror=()=>{e.bad=true;redraw()};
+    i.src=p;imgs.set(p,e);}
+  return e;
+}
+function vid(i){
+  const l=L[i], p=l.path;
+  let e=vids.get(p);
+  if(!e){const v=document.createElement('video');
+    v.muted=true;v.playsInline=true;v.preload='auto';
+    e={v,ready:false,bad:false};vids.set(p,e);
+    v.addEventListener('loadedmetadata',()=>{e.ready=true;seekV(i);redraw()});
+    v.addEventListener('seeked',redraw);
+    v.addEventListener('error',()=>{e.bad=true;redraw()});
+    v.src=p;}
+  return e;
+}
+function seekV(i){
+  const l=L[i], e=vid(i); if(!e.ready||e.bad)return;
+  const fps=l.fps||25, n=S.frame+(adj(i).f|0);
+  let t=(n+0.5)/fps;
+  if(e.v.duration)t=Math.min(Math.max(0,t),e.v.duration-0.001);
+  if(Math.abs(e.v.currentTime-t)>0.0005)e.v.currentTime=t;
+}
+function seqPath(i,n){
+  const l=L[i];
+  if(l.files)return l.files[n];
+  return l.pattern.replace(/%0(\d+)d/,(_,w)=>String(n).padStart(+w,'0'));
+}
+function seqFirst(l){return l.files?0:(l.first||0)}
+function seqLast(l){return l.files?l.files.length-1:l.last}
+
+/* ---------------- panes ---------------- */
+let panes=[];
+function activeIdx(){const o=L.map((_,i)=>i).filter(i=>S.on[i]);return o.length?o:[0];}
+function label(i){
+  const l=L[i];
+  return l.label+'  <em>'+l.w+'×'+l.h+(l.fit==='crop'?' · crop-fit':'')+'</em>';
+}
+function build(){
+  const P=$('panes'); P.innerHTML=''; panes=[];
+  const n=S.mode==='grid'?activeIdx().length:1;
+  const cols=n<=1?1:n<=2?2:(n===3?3:2);
+  P.style.gridTemplateColumns='repeat('+cols+',1fr)';
+  P.style.gridTemplateRows='repeat('+Math.ceil(n/cols)+',1fr)';
+  const mk=(srcs,t1,t2)=>{
+    const el=document.createElement('div');el.className='pane';
+    const cv=document.createElement('canvas');el.appendChild(cv);
+    const tg=document.createElement('div');tg.className='tag';tg.innerHTML=t1;el.appendChild(tg);
+    if(t2){const t=document.createElement('div');t.className='tag tagB';t.innerHTML=t2;el.appendChild(t)}
+    P.appendChild(el);
+    const p={el,c:cv,ctx:cv.getContext('2d'),srcs,tg};attach(p);panes.push(p);
+  };
+  if(S.mode==='grid')activeIdx().forEach(i=>mk([i],label(i)));
+  else if(S.mode==='wipe')mk([S.A,S.B],'A &nbsp;'+label(S.A),'B &nbsp;'+label(S.B));
+  else if(S.mode==='diff')mk([S.A,S.B],'|A&minus;B| &nbsp;A: '+label(S.A),'B: '+label(S.B));
+  else mk([S.flick],label(S.flick)+' &nbsp;<em>(space swaps)</em>');
+  if(S.scale===null)fit();else{sync();redraw()}
+}
+function fit(){
+  const p=panes[0];if(!p)return;
+  const r=ref(), cw=p.el.clientWidth, ch=p.el.clientHeight;
+  if(!cw||!ch){requestAnimationFrame(fit);return}
+  S.scale=Math.min(cw/r.w,ch/r.h)*0.98;S.cx=r.w/2;S.cy=r.h/2;sync();redraw();
+}
+function msg(ctx,cw,ch,t){
+  const d=window.devicePixelRatio||1;
+  ctx.save();ctx.setTransform(d,0,0,d,0,0);
+  ctx.fillStyle='#8a8a8a';ctx.font='13px sans-serif';ctx.textAlign='center';
+  ctx.fillText(t,cw/2,ch/2);ctx.restore();
+}
+function paint(ctx,i,cw,ch){
+  const l=L[i], a=adj(i);
+  if(l.kind==='video'){
+    const e=vid(i);
+    if(e.bad)return msg(ctx,cw,ch,l.label+' — failed to load');
+    if(!e.ready)return msg(ctx,cw,ch,'loading '+l.label+'…');
+    ctx.drawImage(e.v,a.x,a.y,a.w,a.h);return;
+  }
+  const n=S.frame+(a.f|0), first=seqFirst(l), last=seqLast(l);
+  if(n<first||n>last)return msg(ctx,cw,ch,l.label+': no frame '+n+' ('+first+'–'+last+')');
+  const e=img(seqPath(i,n));
+  if(e.bad)return msg(ctx,cw,ch,l.label+': frame '+n+' missing');
+  if(!e.ok)return msg(ctx,cw,ch,'loading…');
+  ctx.drawImage(e.i,a.x,a.y,a.w,a.h);
+}
+function drawDiff(p,cw,ch,d){
+  // render A and B through the SAME shared transform into offscreen buffers,
+  // then show the amplified absolute difference. Flat black = identical
+  // pixels; any structure is exactly where B departs from A.
+  const W=Math.max(1,cw*d|0), H=Math.max(1,ch*d|0);
+  for(const k of ['a','b']){
+    if(!DIFF[k]||DIFF[k].width!==W||DIFF[k].height!==H){
+      DIFF[k]=document.createElement('canvas');DIFF[k].width=W;DIFF[k].height=H;}
+  }
+  const gain=Math.max(1,+$('diffGain').value||8);
+  [[DIFF.a,p.srcs[0]],[DIFF.b,p.srcs[1]]].forEach(([c,src])=>{
+    const x=c.getContext('2d',{willReadFrequently:true});
+    x.setTransform(1,0,0,1,0,0);x.fillStyle='#000';x.fillRect(0,0,W,H);
+    x.imageSmoothingEnabled=!S.nearest;
+    x.setTransform(d*S.scale,0,0,d*S.scale,
+                   d*(cw/2-S.cx*S.scale),d*(ch/2-S.cy*S.scale));
+    paint(x,src,cw,ch);
+  });
+  const A=DIFF.a.getContext('2d').getImageData(0,0,W,H).data;
+  const B=DIFF.b.getContext('2d').getImageData(0,0,W,H).data;
+  const out=p.ctx.createImageData(W,H), O=out.data;
+  for(let i=0;i<A.length;i+=4){
+    O[i]  =Math.min(255,Math.abs(A[i]  -B[i])  *gain);
+    O[i+1]=Math.min(255,Math.abs(A[i+1]-B[i+1])*gain);
+    O[i+2]=Math.min(255,Math.abs(A[i+2]-B[i+2])*gain);
+    O[i+3]=255;
+  }
+  p.ctx.setTransform(1,0,0,1,0,0);
+  p.ctx.putImageData(out,0,0);
+}
+function redraw(){
+  const d=window.devicePixelRatio||1;
+  for(const p of panes){
+    const cw=p.el.clientWidth,ch=p.el.clientHeight;
+    if(!cw||!ch)continue;
+    if(p.c.width!==cw*d||p.c.height!==ch*d){p.c.width=cw*d;p.c.height=ch*d}
+    const ctx=p.ctx;
+    ctx.setTransform(d,0,0,d,0,0);
+    ctx.fillStyle='#000';ctx.fillRect(0,0,cw,ch);
+    if(S.scale===null){msg(ctx,cw,ch,'loading…');continue}
+    ctx.imageSmoothingEnabled=!S.nearest;
+    const apply=()=>ctx.setTransform(d*S.scale,0,0,d*S.scale,
+                   d*(cw/2-S.cx*S.scale),d*(ch/2-S.cy*S.scale));
+    if(S.mode==='diff'&&p.srcs.length===2){
+      drawDiff(p,cw,ch,d);
+    }else if(S.mode==='wipe'&&p.srcs.length===2){
+      const sx=cw*S.wipe;
+      ctx.save();ctx.beginPath();ctx.rect(0,0,sx,ch);ctx.clip();apply();paint(ctx,p.srcs[0],cw,ch);ctx.restore();
+      ctx.setTransform(d,0,0,d,0,0);
+      ctx.save();ctx.beginPath();ctx.rect(sx,0,cw-sx,ch);ctx.clip();apply();paint(ctx,p.srcs[1],cw,ch);ctx.restore();
+      ctx.setTransform(d,0,0,d,0,0);
+      ctx.strokeStyle='#4ea1ff';ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.moveTo(sx,0);ctx.lineTo(sx,ch);ctx.stroke();
+      ctx.fillStyle='#4ea1ff';ctx.beginPath();ctx.arc(sx,ch-26,7,0,6.2832);ctx.fill();
+    }else{ctx.save();apply();paint(ctx,p.srcs[0],cw,ch);ctx.restore()}
+  }
+  $('hud').textContent='frame '+S.frame+'/'+(nframes()-1)+
+    '   zoom '+(S.scale?Math.round(S.scale*100):'—')+'%';
+}
+function attach(p){
+  let drag=false,wip=false,lx=0,ly=0;
+  p.el.addEventListener('mousedown',e=>{
+    const r=p.el.getBoundingClientRect();
+    if(S.mode==='wipe'&&Math.abs(e.clientX-r.left-r.width*S.wipe)<12)wip=true;else drag=true;
+    lx=e.clientX;ly=e.clientY;e.preventDefault();
+  });
+  window.addEventListener('mousemove',e=>{
+    if(wip){const r=p.el.getBoundingClientRect();
+      S.wipe=Math.min(.99,Math.max(.01,(e.clientX-r.left)/r.width));redraw()}
+    else if(drag){S.cx-=(e.clientX-lx)/S.scale;S.cy-=(e.clientY-ly)/S.scale;
+      lx=e.clientX;ly=e.clientY;redraw()}
+  });
+  window.addEventListener('mouseup',()=>{drag=wip=false});
+  p.el.addEventListener('wheel',e=>{
+    e.preventDefault();if(S.scale===null)return;
+    const r=p.el.getBoundingClientRect();
+    const mx=e.clientX-r.left-r.width/2,my=e.clientY-r.top-r.height/2;
+    const ix=S.cx+mx/S.scale,iy=S.cy+my/S.scale;
+    S.scale=Math.min(64,Math.max(.02,S.scale*(e.deltaY<0?1.25:1/1.25)));
+    S.cx=ix-mx/S.scale;S.cy=iy-my/S.scale;redraw();
+  },{passive:false});
+  p.el.addEventListener('dblclick',e=>{
+    const r=p.el.getBoundingClientRect();
+    const mx=e.clientX-r.left-r.width/2,my=e.clientY-r.top-r.height/2;
+    S.cx+=mx/S.scale;S.cy+=my/S.scale;
+    S.scale=Math.abs(S.scale-1)<.01?4:1;redraw();
+  });
+}
+function setFrame(n){
+  S.frame=Math.min(nframes()-1,Math.max(0,n));
+  $('slider').value=S.frame;sync();redraw();
+}
+function sync(){
+  const used=new Set(panes.flatMap(p=>p.srcs));
+  if(S.mode!=='grid'){used.add(S.A);used.add(S.B)}
+  used.forEach(i=>{
+    const l=L[i];
+    if(l.kind==='video')seekV(i);
+    else{const a=adj(i);
+      for(let d=0;d<=2;d++){const n=S.frame+(a.f|0)+d;
+        if(n>=seqFirst(l)&&n<=seqLast(l))img(seqPath(i,n));}}
+  });
+}
+let timer=null;
+function play(on){
+  S.playing=on;$('btnPlay').innerHTML=on?'&#10074;&#10074;':'&#9654;';
+  clearInterval(timer);
+  if(on){const f=Math.max(1,parseInt($('playFps').value)||8);
+    timer=setInterval(()=>setFrame(S.frame+1>=nframes()?0:S.frame+1),1000/f)}
+}
+function setMode(m){
+  S.mode=m;
+  $('mGrid').classList.toggle('active',m==='grid');
+  $('mWipe').classList.toggle('active',m==='wipe');
+  $('mFlick').classList.toggle('active',m==='flick');
+  $('mDiff').classList.toggle('active',m==='diff');
+  $('gridGrp').style.display=m==='grid'?'':'none';
+  $('abGrp').style.display=m==='grid'?'none':'';
+  $('gainLb').style.display=m==='diff'?'':'none';
+  if(m==='flick')S.flick=S.A;
+  build();
+}
+/* ---------------- align panel ---------------- */
+function loadAlign(){
+  const i=+$('alLayer').value, a=adj(i), l=L[i];
+  $('alX').value=a.x;$('alY').value=a.y;$('alW').value=a.w;$('alH').value=a.h;$('alF').value=a.f;
+  $('alNote').textContent = l.fit_corr!==undefined
+    ? 'auto-fit "'+l.fit+'" · corr '+l.fit_corr+(l.fit_corr<0.8?' — low, check by eye':'')
+    : (l.is_reference?'reference layer':'');
+}
+function saveAlign(){
+  const i=+$('alLayer').value, a=adj(i);
+  a.x=+$('alX').value||0;a.y=+$('alY').value||0;
+  a.w=+$('alW').value||1;a.h=+$('alH').value||1;a.f=parseInt($('alF').value)||0;
+  try{localStorage.setItem('srcmp:'+key(i),JSON.stringify(a))}catch(e){}
+  sync();redraw();
+}
+['alX','alY','alW','alH','alF'].forEach(id=>$(id).oninput=saveAlign);
+$('alLayer').onchange=loadAlign;
+$('alReset').onclick=()=>{
+  const i=+$('alLayer').value, d=L[i].dest||{x:0,y:0,w:ref().w,h:ref().h};
+  ADJ[key(i)]={x:d.x,y:d.y,w:d.w,h:d.h,f:0};
+  try{localStorage.removeItem('srcmp:'+key(i))}catch(e){}
+  loadAlign();sync();redraw();
+};
+$('alCopy').onclick=()=>{
+  const o={};L.forEach((l,i)=>{o[l.label]=adj(i)});
+  const t=JSON.stringify({clip:clip,layers:o},null,2);
+  navigator.clipboard?.writeText(t).then(
+    ()=>{$('alNote').textContent='copied'},
+    ()=>{$('alNote').textContent=t});
+};
+$('btnAlign').onclick=()=>{$('alignBar').classList.toggle('on');$('btnAlign').classList.toggle('active')};
+
+$('mGrid').onclick=()=>setMode('grid');
+$('mWipe').onclick=()=>setMode('wipe');
+$('mFlick').onclick=()=>setMode('flick');
+$('mDiff').onclick=()=>setMode('diff');
+$('clipSel').onchange=e=>setClip(e.target.value);
+$('ckNearest').onchange=e=>{S.nearest=e.target.checked;redraw()};
+$('btnFit').onclick=fit;
+$('btn100').onclick=()=>{S.scale=1;redraw()};
+$('btn200').onclick=()=>{S.scale=2;redraw()};
+$('btnPlay').onclick=()=>play(!S.playing);
+$('playFps').onchange=()=>{if(S.playing)play(true)};
+$('slider').oninput=e=>setFrame(parseInt(e.target.value));
+$('diffGain').oninput=()=>redraw();
+window.addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT')return;
+  const swap=i=>{S.flick=i;panes[0].srcs=[i];
+    panes[0].tg.innerHTML=label(i)+' &nbsp;<em>(space swaps)</em>';sync();redraw()};
+  if(/^[1-9]$/.test(e.key)&&S.mode==='flick'){
+    const i=+e.key-1; if(i<L.length)swap(i); return;
+  }
+  switch(e.key){
+    case 'ArrowLeft':setFrame(S.frame-(e.shiftKey?10:1));e.preventDefault();break;
+    case 'ArrowRight':setFrame(S.frame+(e.shiftKey?10:1));e.preventDefault();break;
+    case ' ':e.preventDefault();
+      if(S.mode==='flick')swap(S.flick===S.A?S.B:S.A);else play(!S.playing);break;
+    case 'f':fit();break;
+    case 'g':S.scale=1;redraw();break;
+    case 'n':S.nearest=!S.nearest;$('ckNearest').checked=S.nearest;redraw();break;
+    case 'x':setMode(S.mode==='diff'?'grid':'diff');break;
+  }
+});
+window.addEventListener('resize',()=>redraw());
+</script>
+</body>
+</html>
